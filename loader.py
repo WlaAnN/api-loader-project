@@ -1,9 +1,11 @@
+import datetime
 import os
 import psycopg2
 import time
 from dotenv import load_dotenv
 import requests
 from psycopg2.extras import Json, execute_values
+from sql.queries import *
 
 load_dotenv()
 
@@ -24,7 +26,6 @@ IDs = [
 ]
 BATCH_SIZE = 10
 
-
 def fetch_pokemon(session, pokemon_id):
     for attempt in range(5):
         resp = session.get(f"{API_BASE_URL}/pokemon/{pokemon_id}", timeout=10)
@@ -42,20 +43,9 @@ def fetch_pokemon(session, pokemon_id):
     raise RuntimeError(f"pokemon {pokemon_id}: не удалось после 5 попыток")
 
 def batch_insert(conn, batch):
-    sql = """
-        INSERT INTO raw_pokemon(
-            load_id
-            , pokemon_id
-            , http_status
-            , payload
-            )
-        VALUES %s
-        ON CONFLICT (load_id, pokemon_id) DO NOTHING
-    """
-
     try:
         with conn.cursor() as cur:
-            execute_values(cur, sql, batch)
+            execute_values(cur, SQL_BATCH_INSERT, batch)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -73,42 +63,33 @@ def main():
     try:
         session = requests.Session()
         cur = conn.cursor()
-        cur.execute(
-            """
-                SELECT
-                    load_id
-                FROM load_log
-                WHERE status = 'running';
-            """
-        )
-        load_id = cur.fetchone()
+        cur.execute(SQL_RUNNING_PROCESS_FIND)
+        load_id_and_date = cur.fetchone()
         batch = []
 
-        if load_id:
-            current_load_id = load_id[0]
-            cur.execute(
-                """
-                    SELECT
-                        pokemon_id
-                    FROM raw_pokemon
-                    WHERE load_id = %s
-                """
-                , (current_load_id, )
-            )
-            rows = cur.fetchall()
-            ids_loaded = [row[0] for row in rows]
-            ids_to_load = list(set(IDs) - set(ids_loaded))
+        if load_id_and_date:
+            current_load_id = load_id_and_date[0]
+            run_date = load_id_and_date[1]
+            if run_date == datetime.date.today():
+                cur.execute(
+                    SQL_LOADED_IDS_FIND
+                    , (current_load_id, )
+                )
+                rows = cur.fetchall()
+                ids_loaded = [row[0] for row in rows]
+                ids_to_load = list(set(IDs) - set(ids_loaded))
+            else:
+                cur.execute(
+                    SQL_ABANDON_LOAD
+                    , (current_load_id, )
+                )
+                cur.execute(
+                    SQL_INSERT_NEW_LOAD_PROCESS
+                )
+                current_load_id = cur.fetchone()[0]
+                ids_to_load = IDs
         else:
-            cur.execute(
-                """
-                    INSERT INTO load_log(
-                        run_date
-                        )
-                    VALUES
-                        (current_date)
-                    RETURNING load_id;
-                """
-            )
+            cur.execute(SQL_INSERT_NEW_LOAD_PROCESS)
             current_load_id = cur.fetchone()[0]
             ids_to_load = IDs
 
@@ -123,16 +104,8 @@ def main():
                 continue
         batch_insert(conn, batch)
 
-        print("iam here")
         cur.execute(
-            """
-                UPDATE load_log
-                SET 
-                    status = 'success'
-                    , finished_at = NOW()
-                    , amount_of_rows = (SELECT COUNT(*) FROM raw_pokemon WHERE load_id = %s)
-                WHERE load_id = %s;  
-            """
+            SQL_UPDATE_SUCCESS_STATUS
             , (current_load_id, current_load_id)
         )
         conn.commit()
