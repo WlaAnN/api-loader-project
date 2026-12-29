@@ -1,21 +1,59 @@
+--Создание базы
+
 CREATE DATABASE api_loader;
 
 -- Тут нужно создать query tool конкретно для этой базы и потом переходить к следующим запросам
 
-CREATE TABLE load_log(
+--Создание логирующих таблиц
+CREATE TABLE load_run(
 	load_id BIGSERIAL PRIMARY KEY
+	, table_name TEXT NOT NULL
+	, run_date DATE
+	, started_at TIMESTAMPTZ DEFAULT NOW()
+	, finished_at TIMESTAMPTZ
+	, status TEXT NOT NULL DEFAULT 'running'
+);
+
+CREATE UNIQUE INDEX ux_load_run_running
+    ON load_run (table_name)
+    WHERE status = 'running';
+
+CREATE TABLE load_step(
+	load_id BIGINT NOT NULL REFERENCES load_run(load_id)
+	, step TEXT NOT NULL
 	, status VARCHAR(20) NOT NULL DEFAULT 'running'
 	, started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	, finished_at TIMESTAMPTZ
-	, run_date DATE NOT NULL
 	, amount_of_rows INT
+	, PRIMARY KEY (load_id, step)
 );
 
+--Создание raw таблиц
+
 CREATE TABLE raw_pokemon(
-	load_id BIGINT NOT NULL REFERENCES load_log(load_id)
+	load_id BIGINT NOT NULL REFERENCES load_run(load_id)
 	, pokemon_id BIGINT NOT NULL
 	, http_status INT NOT NULL
 	, payload JSONB
 	, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	, PRIMARY KEY (load_id, pokemon_id)
+);
+
+--Создание stg таблиц
+
+CREATE TABLE stg_pokemon(
+	load_id BIGINT NOT NULL
+	, pokemon_id BIGINT PRIMARY KEY
+	, name TEXT
+	, height INT
+	, weight INT
+	, species_name TEXT
+);
+
+CREATE TABLE stg_pokemon_type(
+	load_id BIGINT NOT NULL
+	, pokemon_id BIGINT NOT NULL
+	, slot INT
+	, type_name TEXT NOT NULL
+	, PRIMARY KEY(pokemon_id, type_name)
 );

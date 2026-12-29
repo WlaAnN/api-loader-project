@@ -9,11 +9,12 @@ from sql.queries import *
 
 load_dotenv()
 
-HOST=os.environ["HOST"]
-PORT=os.environ["PORT"]
-DBNAME=os.environ["DBNAME"]
-USER=os.environ["USER"]
-PASSWORD=os.environ["PASSWORD"]
+PGHOST=os.environ["PGHOST"]
+PGPORT=os.environ["PGPORT"]
+PGDBNAME=os.environ["PGDBNAME"]
+PGUSER=os.environ["PGUSER"]
+PGPASSWORD=os.environ["PGPASSWORD"]
+TABLENAME="raw_pokemon"
 
 API_BASE_URL=os.environ["API_BASE_URL"]
 IDs = [
@@ -36,7 +37,7 @@ def fetch_pokemon(session, pokemon_id):
         elif resp.status_code == 403:
             raise PermissionError("Нет доступа к API")
         elif resp.status_code in (429, 500, 502, 503, 504):
-            time.sleep(2)
+            time.sleep(2**attempt)
             continue
         else:
             raise RuntimeError(f"pokemon {pokemon_id}: неожиданный статус {resp.status_code}")
@@ -54,59 +55,76 @@ def batch_insert(conn, batch):
 def main():
 
     conn = psycopg2.connect(
-        host=HOST
-        , port=PORT
-        , dbname=DBNAME
-        , user=USER
-        , password=PASSWORD
+        host=PGHOST
+        , port=PGPORT
+        , dbname=PGDBNAME
+        , user=PGUSER
+        , password=PGPASSWORD
     )
     try:
         session = requests.Session()
         cur = conn.cursor()
-        cur.execute(SQL_RUNNING_PROCESS_FIND)
-        load_id_and_date = cur.fetchone()
-        batch = []
 
-        if load_id_and_date:
-            current_load_id = load_id_and_date[0]
-            run_date = load_id_and_date[1]
-            if run_date == datetime.date.today():
+        #проверка, создан ли процесс
+        cur.execute(SQL_RUNNING_PROCESS_FIND, (TABLENAME, ))
+        load_run_id = cur.fetchone()
+
+        if not load_run_id:
+            raise Exception("Нет теущего процесса")
+
+        load_id = load_run_id[0]
+        load_date = load_run_id[1]
+        if load_date != datetime.date.today():
+            cur.execute(SQL_ABANDON_PROCESS, (load_id, ))
+            cur.execute(SQL_ABANDON_ALL_STEPS, (load_id, ))
+            conn.commit()
+            raise Exception("Последний процесс датируется другой датой. "
+                            "Данный процесс был переведен в статус abandoned, "
+                            "создайте новый процесс")
+
+
+        cur.execute(SQL_STEP_FIND, (load_id, "api to raw"))
+        step_id_date_status = cur.fetchone()
+        batch = []
+        if step_id_date_status:
+            current_step_status =  step_id_date_status[1]
+            if current_step_status == "success":
+                raise Exception("В рамках текущего процесса данный этап уже отработал. "
+                                "Cоздайте новый процесс, чтобы заново выполнить данный этап")
+
+
+            if current_step_status == 'running':
                 cur.execute(
                     SQL_LOADED_IDS_FIND
-                    , (current_load_id, )
+                    , (load_id, )
                 )
                 rows = cur.fetchall()
                 ids_loaded = [row[0] for row in rows]
                 ids_to_load = list(set(IDs) - set(ids_loaded))
             else:
-                cur.execute(
-                    SQL_ABANDON_LOAD
-                    , (current_load_id, )
-                )
-                cur.execute(
-                    SQL_INSERT_NEW_LOAD_PROCESS
-                )
-                current_load_id = cur.fetchone()[0]
-                ids_to_load = IDs
+                cur.execute(SQL_ABANDON_PROCESS, (load_id, ))
+                cur.execute(SQL_ABANDON_ALL_STEPS, (load_id, ))
+                conn.commit()
+                raise Exception("В рамках текущего процесса данный этап был прерван,"
+                                "для полноты данных перезапустите процесс")
         else:
-            cur.execute(SQL_INSERT_NEW_LOAD_PROCESS)
-            current_load_id = cur.fetchone()[0]
+            cur.execute(SQL_INSERT_NEW_LOAD_STEP, (load_id, "api to raw"))
             ids_to_load = IDs
 
         for pokemon_id in ids_to_load:
             status_code, payload = fetch_pokemon(session, pokemon_id)
-            batch.append([current_load_id, pokemon_id, status_code,
+            batch.append([load_id, pokemon_id, status_code,
                               Json(payload) if payload else None])
             if len(batch) == BATCH_SIZE:
                 batch_insert(conn, batch)
                 batch = []
-            else:
-                continue
-        batch_insert(conn, batch)
+
+        if batch:
+            batch_insert(conn, batch)
 
         cur.execute(
             SQL_UPDATE_SUCCESS_STATUS
-            , (current_load_id, current_load_id)
+            , (load_id, load_id, "api to raw")
         )
         conn.commit()
     finally:
