@@ -5,6 +5,7 @@ CREATE DATABASE api_loader;
 -- Тут нужно создать query tool конкретно для этой базы и потом переходить к следующим запросам
 
 --Создание логирующих таблиц
+DROP TABLE IF EXISTS load_run CASCADE;
 CREATE TABLE load_run(
 	load_id BIGSERIAL PRIMARY KEY
 	, table_name TEXT NOT NULL
@@ -14,10 +15,12 @@ CREATE TABLE load_run(
 	, status TEXT NOT NULL DEFAULT 'running'
 );
 
+DROP INDEX IF EXISTS ux_load_run_running;
 CREATE UNIQUE INDEX ux_load_run_running
     ON load_run (table_name)
     WHERE status = 'running';
 
+DROP TABLE IF EXISTS load_step;
 CREATE TABLE load_step(
 	load_id BIGINT NOT NULL REFERENCES load_run(load_id)
 	, step TEXT NOT NULL
@@ -29,7 +32,7 @@ CREATE TABLE load_step(
 );
 
 --Создание raw таблиц
-
+DROP TABLE IF EXISTS raw_pokemon;
 CREATE TABLE raw_pokemon(
 	load_id BIGINT NOT NULL REFERENCES load_run(load_id)
 	, pokemon_id BIGINT NOT NULL
@@ -40,7 +43,7 @@ CREATE TABLE raw_pokemon(
 );
 
 --Создание stg таблиц
-
+DROP TABLE IF EXISTS stg_pokemon;
 CREATE TABLE stg_pokemon(
 	load_id BIGINT NOT NULL
 	, pokemon_id BIGINT PRIMARY KEY
@@ -50,6 +53,7 @@ CREATE TABLE stg_pokemon(
 	, species_name TEXT
 );
 
+DROP TABLE IF EXISTS stg_pokemon_type;
 CREATE TABLE stg_pokemon_type(
 	load_id BIGINT NOT NULL
 	, pokemon_id BIGINT NOT NULL

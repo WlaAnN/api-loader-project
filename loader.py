@@ -48,6 +48,7 @@ def batch_insert(conn, batch):
         with conn.cursor() as cur:
             execute_values(cur, SQL_BATCH_INSERT, batch)
         conn.commit()
+        return cur.rowcount
     except Exception:
         conn.rollback()
         raise
@@ -86,6 +87,7 @@ def main():
         cur.execute(SQL_STEP_FIND, (load_id, "api to raw"))
         step_id_date_status = cur.fetchone()
         batch = []
+        rows_inserted = 0
         if step_id_date_status:
             current_step_status =  step_id_date_status[1]
             if current_step_status == "success":
@@ -116,15 +118,15 @@ def main():
             batch.append([load_id, pokemon_id, status_code,
                               Json(payload) if payload else None])
             if len(batch) == BATCH_SIZE:
-                batch_insert(conn, batch)
+                rows_inserted += batch_insert(conn, batch)
                 batch = []
 
         if batch:
-            batch_insert(conn, batch)
+            rows_inserted += batch_insert(conn, batch)
 
         cur.execute(
             SQL_UPDATE_SUCCESS_STATUS
-            , (load_id, load_id, "api to raw")
+            , (rows_inserted, load_id, "api to raw")
         )
         conn.commit()
     finally:

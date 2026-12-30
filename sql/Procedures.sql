@@ -61,16 +61,59 @@ CREATE TABLE stg_pokemone(
 	, species_name VARCHAR(50)
 )
 
+INSERT INTO load_run(
+	table_name
+	, run_date
+)
+VALUES
+	('raw_pokemon', CURRENT_DATE)
 
 
- "types": [
-    {
-      "slot": 1,
-      "type": {
-        "url": "https://pokeapi.co/api/v2/type/12/",
-        "name": "grass"
-      }
-    },
+SELECT
+	*
+FROM load_run
+
+SELECT
+	*
+FROM load_step
+
+SELECT
+	*
+FROM raw_pokemon
+
+SELECT
+	pokemon_id
+FROM stg_pokemon
+GROUP BY pokemon_id
+HAVING COUNT(*) > 1
+
+SELECT
+	load_id
+FROM stg_pokemon
+WHERE pokemon_id IS NULL
+
+SELECT
+	pokemon_id
+	, type_name
+FROM stg_pokemon_type
+GROUP BY pokemon_id, type_name
+HAVING COUNT(*) > 1
+
+SELECT
+	COUNT(*)
+FROM raw_pokemon
+WHERE load_id = 1 AND http_status = 200
+
+SELECT
+	*
+FROM stg_pokemon p
+LEFT JOIN stg_pokemon_type t
+ON p.pokemon_id = t.pokemon_id
+WHERE t.type_name IS NULL
+
+
+
+
 
 
 
